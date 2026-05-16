@@ -1,0 +1,185 @@
+import React, { useEffect, useState } from 'react';
+import axios from 'axios';
+import AdminLayout from '../components/AdminLayout';
+
+const api = axios.create({ baseURL: import.meta.env.VITE_API_URL || 'http://localhost:5000/api' });
+api.interceptors.request.use(c => {
+  const t = sessionStorage.getItem('adminToken');
+  if (t) c.headers.Authorization = `Bearer ${t}`;
+  return c;
+});
+
+interface RejectModalProps {
+  onConfirm: (raison: string) => void;
+  onCancel: () => void;
+  title?: string;
+}
+
+const RejectModal: React.FC<RejectModalProps> = ({ onConfirm, onCancel, title = 'Raison du rejet' }) => {
+  const [raison, setRaison] = React.useState('');
+  return (
+    <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4">
+      <div className="bg-white rounded-2xl p-6 w-full max-w-md shadow-xl">
+        <h3 className="text-lg font-bold text-gray-900 mb-2">{title}</h3>
+        <p className="text-sm text-gray-500 mb-4">L'utilisateur recevra cette raison par SMS.</p>
+        <textarea
+          value={raison}
+          onChange={e => setRaison(e.target.value)}
+          placeholder="Ex: Document RCCM illisible, informations incorrectes..."
+          rows={3}
+          className="w-full border border-gray-300 rounded-xl px-4 py-3 text-sm focus:outline-none focus:ring-2 focus:ring-red-400 resize-none"
+        />
+        <div className="flex gap-3 mt-4">
+          <button onClick={onCancel} className="flex-1 py-2.5 border border-gray-300 rounded-xl text-sm text-gray-600 hover:bg-gray-50">
+            Annuler
+          </button>
+          <button
+            onClick={() => raison.trim() && onConfirm(raison.trim())}
+            disabled={!raison.trim()}
+            className="flex-1 py-2.5 bg-red-500 text-white rounded-xl text-sm font-medium hover:bg-red-600 disabled:opacity-50"
+          >
+            Confirmer le rejet
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+const AdminEntreprises: React.FC = () => {
+  const [entreprises, setEntreprises] = useState<any[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [selected, setSelected] = useState<any>(null);
+  const [rejectTarget, setRejectTarget] = useState<string | null>(null);
+  const [actionMsg, setActionMsg] = useState('');
+
+  const load = () => {
+    setLoading(true);
+    api.get('/admin/entreprises/en-attente').then(r => setEntreprises(r.data.users || [])).finally(() => setLoading(false));
+  };
+
+  useEffect(() => { load(); }, []);
+
+  const valider = async (userId: string) => {
+    await api.post('/kyc/admin/valider-entreprise', { userId });
+    setActionMsg('Entreprise validée avec succès');
+    setSelected(null);
+    load();
+    setTimeout(() => setActionMsg(''), 3000);
+  };
+
+  const rejeter = async (userId: string, raison: string) => {
+    await api.post('/kyc/admin/rejeter-entreprise', { userId, raison });
+    setRejectTarget(null);
+    setActionMsg('Entreprise rejetée');
+    setSelected(null);
+    load();
+    setTimeout(() => setActionMsg(''), 3000);
+  };
+
+  return (
+    <AdminLayout>
+      <h1 className="text-2xl font-bold text-gray-900 mb-2">Vérification Entreprise</h1>
+      <p className="text-gray-500 text-sm mb-6">Dossiers entreprise des organisateurs en attente de validation</p>
+
+      {actionMsg && (
+        <div className="mb-4 px-4 py-3 bg-green-50 border border-green-200 text-green-700 rounded-xl text-sm">
+          {actionMsg}
+        </div>
+      )}
+
+      {loading ? (
+        <div className="flex items-center justify-center py-20">
+          <div className="w-8 h-8 border-4 border-primary border-t-transparent rounded-full animate-spin" />
+        </div>
+      ) : entreprises.length === 0 ? (
+        <div className="text-center py-16 text-gray-400">
+          <p className="text-5xl mb-3">🏢</p>
+          <p className="font-medium">Aucun dossier entreprise en attente</p>
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+          {entreprises.map(u => (
+            <div key={u._id} className="bg-white rounded-2xl p-5 shadow-sm border border-gray-100">
+              <div className="flex items-start justify-between mb-3">
+                <div>
+                  <p className="font-semibold text-gray-900">{u.prenom} {u.nom}</p>
+                  <p className="text-sm text-gray-500">{u.telephone}</p>
+                  <span className="text-xs bg-purple-50 text-purple-700 px-2 py-0.5 rounded-full mt-1 inline-block capitalize">
+                    {u.entreprise?.typeEntreprise || 'entreprise'}
+                  </span>
+                </div>
+                <span className="text-xs text-gray-400">{u.entreprise?.nombreTentatives || 0} tentative(s)</span>
+              </div>
+              <button
+                onClick={() => setSelected(u)}
+                className="w-full py-2 bg-primary/10 text-primary rounded-xl text-sm font-medium hover:bg-primary/20 transition-colors"
+              >
+                Voir le dossier
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {/* Modal détail entreprise */}
+      {selected && (
+        <div className="fixed inset-0 bg-black/50 z-40 flex items-center justify-center p-4 overflow-y-auto">
+          <div className="bg-white rounded-2xl w-full max-w-2xl shadow-xl my-4">
+            <div className="flex items-center justify-between p-5 border-b border-gray-100">
+              <div>
+                <h2 className="text-lg font-bold text-gray-900">{selected.prenom} {selected.nom}</h2>
+                <p className="text-sm text-gray-500">{selected.telephone} · Organisateur</p>
+              </div>
+              <button onClick={() => setSelected(null)} className="text-gray-400 hover:text-gray-600 text-xl">✕</button>
+            </div>
+
+            <div className="p-5 space-y-4">
+              <div className="grid grid-cols-2 gap-3 text-sm">
+                {[
+                  { label: 'Type entreprise', value: selected.entreprise?.typeEntreprise || '—' },
+                  { label: 'Tentatives', value: selected.entreprise?.nombreTentatives || 0 },
+                ].map(item => (
+                  <div key={item.label} className="bg-gray-50 rounded-xl p-3">
+                    <p className="text-gray-500 text-xs">{item.label}</p>
+                    <p className="font-medium text-gray-900 capitalize mt-0.5">{item.value}</p>
+                  </div>
+                ))}
+              </div>
+
+              <div>
+                <p className="text-sm font-medium text-gray-700 mb-2">Document RCCM</p>
+                {selected.entreprise?.documentRccmUrl ? (
+                  <a href={selected.entreprise.documentRccmUrl} target="_blank" rel="noopener noreferrer"
+                    className="block border-2 border-dashed border-primary/30 rounded-xl p-4 text-center hover:border-primary transition-colors">
+                    <p className="text-3xl mb-1">📋</p>
+                    <p className="text-sm text-primary font-medium">Ouvrir le document RCCM</p>
+                    <p className="text-xs text-gray-400 mt-1">Cliquez pour voir</p>
+                  </a>
+                ) : (
+                  <div className="border-2 border-dashed border-gray-200 rounded-xl p-4 text-center text-gray-400 text-sm">
+                    Non soumis
+                  </div>
+                )}
+              </div>
+            </div>
+
+            <div className="p-5 border-t border-gray-100">
+              <p className="text-sm text-gray-500 text-center">📋 Dossier enregistré — en attente de traitement</p>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {rejectTarget && (
+        <RejectModal
+          title="Raison du rejet — Entreprise"
+          onConfirm={raison => rejeter(rejectTarget, raison)}
+          onCancel={() => setRejectTarget(null)}
+        />
+      )}
+    </AdminLayout>
+  );
+};
+
+export default AdminEntreprises;
